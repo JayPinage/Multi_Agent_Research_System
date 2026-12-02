@@ -1,68 +1,21 @@
-
-# ===========================
-# Core LangChain
-# ===========================
+# Core LangChain & LLM
 langchain>=1.0.0,<2.0.0
 langchain-core>=1.0.0,<2.0.0
-langchain-community>=0.4.0,<1.0.0
-
-# ===========================
-# LLM Providers
-# ===========================
-langchain-mistralai>=0.2.0
-mistralai>=1.0.0
 langchain-groq>=0.2.0
 groq>=0.4.0
 
-# ===========================
-# Web Search
-# ===========================
+# Web Search & Scraping
 tavily-python>=0.3.0
-
-# ===========================
-# Web Scraping
-# ===========================
 beautifulsoup4>=4.12.0
 requests>=2.31.0
-lxml>=5.0.0
-html5lib>=1.1
+pypdf>=4.0.0
 
-# ===========================
-# Environment Variables
-# ===========================
+# API & UI
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+streamlit>=1.35.0
+
+# Config, Validation & Observability
 python-dotenv>=1.0.0
-
-# ===========================
-# Async Support
-# ===========================
-aiohttp>=3.9.0
-
-# ===========================
-# Data Handling
-# ===========================
-pandas>=2.0.0
-
-# ===========================
-# Logging
-# ===========================
-rich>=13.7.0
-
-# ===========================
-# Retries
-# ===========================
-tenacity>=8.2.0
-
-# ===========================
-# Fast JSON
-# ===========================
-orjson>=3.9.0
-
-# ===========================
-# Validation and Guardrails
-# ===========================
 pydantic>=2.5.0
-
-# ===========================
-# Observability and Evaluation
-# ===========================
 langfuse>=3.0.0

@@ -1,90 +1,16 @@
 import logging
-import re
 import time
-from urllib.parse import urlparse
 
 import streamlit as st
 from dotenv import load_dotenv
 
-from agents import (
-    build_scrape_agent,
-    build_search_agent,
-    writer_chain,
-    critic_chain,
-)
+from guardrails import validate_and_sanitize_topic
+from observability import is_langfuse_enabled
+from pipeline import run_research_pipeline
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
-
-MAX_TOPIC_LENGTH = 500
-# Conservative context limits to reduce Groq TPM/request pressure.
-MAX_SEARCH_CHARS = 4500
-MAX_SCRAPED_CHARS = 4500
-MAX_RESEARCH_CHARS = 9000
-MAX_REPORT_CHARS = 10000
-
-
-def validate_topic(topic: str) -> str:
-    if not isinstance(topic, str):
-        raise ValueError('Topic must be a string.')
-    topic = topic.strip()
-    if not topic:
-        raise ValueError('Please enter a research topic.')
-    if len(topic) > MAX_TOPIC_LENGTH:
-        raise ValueError(f'Topic cannot exceed {MAX_TOPIC_LENGTH} characters.')
-    if not any(char.isalnum() for char in topic):
-        raise ValueError('Enter a valid research topic.')
-    return topic
-
-
-def extract_urls(text: str) -> list[str]:
-    candidates = re.findall(r"https?://[^\s<>\]\[\"']+", text)
-    valid = []
-    for candidate in candidates:
-        url = candidate.rstrip('.,);}')
-        parsed = urlparse(url)
-        if parsed.scheme in {'http', 'https'} and parsed.hostname:
-            valid.append(url)
-    return list(dict.fromkeys(valid))
-
-
-def extract_agent_text(result: dict) -> str:
-    for message in reversed(result.get('messages', [])):
-        content = getattr(message, 'content', None)
-        if isinstance(content, str) and content.strip():
-            return content
-        if isinstance(content, list):
-            text_parts = [
-                block.get('text', '') for block in content
-                if isinstance(block, dict) and block.get('type') == 'text'
-            ]
-            combined = '\n'.join(text_parts).strip()
-            if combined:
-                return combined
-    raise RuntimeError('Agent returned no usable text.')
-
-
-def invoke_with_tpm_retry(chain, payload: dict, *, attempts: int = 3):
-    """Retry transient TPM/rate-limit errors with exponential backoff."""
-    for attempt in range(attempts):
-        try:
-            return chain.invoke(payload)
-        except Exception as exc:
-            message = str(exc).lower()
-            is_tpm = (
-                "tokens per minute" in message
-                or "rate_limit_exceeded" in message
-                or "error code: 413" in message
-            )
-            if not is_tpm or attempt == attempts - 1:
-                raise
-            wait_seconds = 2 ** (attempt + 1)
-            logger.warning(
-                "Rate limit reached; retrying in %s seconds (attempt %s/%s).",
-                wait_seconds, attempt + 1, attempts
-            )
-            time.sleep(wait_seconds)
 
 
 # ── Page config ──────────────────────────────────────────────────────────────
@@ -492,59 +418,27 @@ with col_pipeline:
 # ── Research execution ────────────────────────────────────────────────────────
 def execute_pipeline(topic_val: str) -> dict:
     results = {}
-    topic_val = validate_topic(topic_val)
 
-    with st.spinner("Search Agent is working…"):
-        search_agent = build_search_agent()
-        sr = search_agent.invoke({
-            "messages": [("user",
-                f"Find recent, reliable and detailed information about: {topic_val}. "
-                "Return source titles, dates where available, and URLs."
-            )]
-        })
-        results["search"] = extract_agent_text(sr)
+    def _on_step(step: str, value: str) -> None:
+        results[step] = value
         st.session_state.results = dict(results)
 
-    with st.spinner("Reader Agent is scraping top resources…"):
-        reader_agent = build_scrape_agent()
-        rr = reader_agent.invoke({
-            "messages": [("user",
-                f"Search Results:\n{results['search'][:MAX_SEARCH_CHARS]}"
-            )]
-        })
-        results["reader"] = extract_agent_text(rr)
-        st.session_state.results = dict(results)
+    with st.spinner("Running research pipeline (Search → Scrape → Write → Critic)…"):
+        output = run_research_pipeline(topic_val, on_step=_on_step)
 
-    research_combined = (
-        f"SEARCH RESULTS:\n{results['search'][:MAX_SEARCH_CHARS]}\n\n"
-        f"DETAILED SCRAPED CONTENT:\n{results['reader'][:MAX_SCRAPED_CHARS]}"
-    )[:MAX_RESEARCH_CHARS]
-
-    with st.spinner("Writer is drafting the report…"):
-        results["writer"] = invoke_with_tpm_retry(writer_chain, {
-            "topic": topic_val,
-            "research": research_combined,
-        })
-        st.session_state.results = dict(results)
-
-    if not results["writer"].strip():
-        raise RuntimeError("Writer returned an empty report.")
-
-    with st.spinner("Critic is reviewing the report…"):
-        results["critic"] = invoke_with_tpm_retry(critic_chain, {
-            "report": results["writer"][:MAX_REPORT_CHARS],
-            "research": research_combined,
-        })
-        st.session_state.results = dict(results)
-
-    results["report_urls"] = extract_urls(results["writer"])
+    results["report_urls"] = output["sources"]
+    results["ungrounded_sources"] = output["ungrounded_sources"]
+    results["grounded"] = output["grounded"]
+    results["grounding_ratio"] = output["grounding_ratio"]
+    results["critic_score"] = output["critic_score"]
+    results["metrics"] = output["metrics"]
     st.session_state.results = dict(results)
     return results
 
 
 if run_btn:
     try:
-        validate_topic(topic)
+        validate_and_sanitize_topic(topic)
         st.session_state.results = {}
         st.session_state.running = True
         st.session_state.done = False
@@ -591,6 +485,20 @@ if r:
         st.markdown(r["critic"])
         st.markdown("</div>", unsafe_allow_html=True)
 
+    if "metrics" in r:
+        m = r["metrics"]
+        m_cols = st.columns(4)
+        m_cols[0].metric("Critic Score", f"{r.get('critic_score', 'N/A')}/10")
+        m_cols[1].metric("Grounding", f"{r.get('grounding_ratio', 1.0) * 100:.0f}%")
+        m_cols[2].metric("Total Latency", f"{m.get('total_s', 0)}s")
+        m_cols[3].metric("LLM Calls", str(m.get("llm_calls", 2)))
+
+    if r.get("ungrounded_sources"):
+        st.warning(
+            "Guardrail flagged ungrounded URL(s) not present in retrieved evidence: "
+            + ", ".join(r["ungrounded_sources"])
+        )
+
     urls = r.get("report_urls", [])
     if urls:
         st.markdown('<div class="section-heading">Sources</div>', unsafe_allow_html=True)
@@ -599,8 +507,9 @@ if r:
 
 
 # ── Footer ────────────────────────────────────────────────────────────────────
-st.markdown("""
+langfuse_badge = "Langfuse ON" if is_langfuse_enabled() else "Langfuse OFF (set keys in .env)"
+st.markdown(f"""
 <div class="notice">
-    ResearchMind · LangChain multi-agent pipeline · Built with Streamlit
+    ResearchMind · LangChain + FastAPI + Streamlit · {langfuse_badge}
 </div>
 """, unsafe_allow_html=True)

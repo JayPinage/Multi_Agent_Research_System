@@ -1,6 +1,6 @@
 # 🔬 Multi-Agent Research System
 
-An AI-powered **Multi-Agent Research Assistant** built with **LangChain**, **LangGraph**, **Mistral AI**, and **Streamlit**. The system automates the research workflow by using multiple specialized AI agents that collaborate to search the web, extract information, generate a structured research report, and review its quality.
+An AI-powered **Multi-Agent Research Assistant** built with **LangChain**, **Groq**, **FastAPI**, **Streamlit**, and **Langfuse**. The system automates web research using deterministic search/scraping tools, input/output guardrails, and specialized Writer & Critic LLM chains (minimized to **2 LLM calls per run**).
 
 ---
 
@@ -59,16 +59,18 @@ An AI-powered **Multi-Agent Research Assistant** built with **LangChain**, **Lan
 
 # 🛠️ Tech Stack
 
-| Technology    | Purpose              |
-| ------------- | -------------------- |
-| Python        | Programming Language |
-| Streamlit     | Frontend UI          |
-| LangChain     | LLM Orchestration    |
-| LangGraph     | Multi-Agent Workflow |
-| Mistral AI    | Large Language Model |
-| Tavily Search | Web Search           |
-| BeautifulSoup | Web Scraping         |
-| Requests      | HTTP Requests        |
+| Technology    | Purpose                      |
+| ------------- | ---------------------------- |
+| Python        | Programming Language         |
+| FastAPI       | REST API & Rate Limiting     |
+| Streamlit     | Frontend UI                  |
+| LangChain     | LLM Orchestration            |
+| Groq          | Large Language Model         |
+| Tavily Search | Web Search                   |
+| BeautifulSoup | Web Scraping                 |
+| PyPDF         | PDF Extraction               |
+| Pydantic      | Input/Output Guardrails      |
+| Langfuse      | Observability & Score Tracing|
 
 ---
 
@@ -77,11 +79,15 @@ An AI-powered **Multi-Agent Research Assistant** built with **LangChain**, **Lan
 ```text
 Multi_Agent_Research_System/
 │
+├── api.py                 # FastAPI Backend (/health, /research)
 ├── app.py                 # Streamlit Application
-├── agents.py              # AI Agent Definitions
-├── pipeline.py            # Multi-Agent Pipeline
-├── tools.py               # Search & Reader Tools
+├── agents.py              # Deterministic Search/Reader & Writer/Critic Chains
+├── pipeline.py            # Unified Research Pipeline (2 LLM calls/run)
+├── guardrails.py          # Input Sanitization, Grounding Checks & Pydantic Schemas
+├── observability.py       # Langfuse Tracing & Score Logging
+├── tools.py               # SSRF-Safe Search, HTML Scraper & PDF Reader
 ├── requirements.txt       # Project Dependencies
+├── .env.example           # Environment Variable Template
 ├── README.md
 └── .gitignore
 ```
@@ -135,23 +141,34 @@ pip install -r requirements.txt
 Create a `.env` file in the project root.
 
 ```env
-MISTRAL_API_KEY=your_mistral_api_key
+GROQ_API_KEY=your_groq_api_key
 TAVILY_API_KEY=your_tavily_api_key
+
+# Optional: Langfuse Observability
+LANGFUSE_PUBLIC_KEY=your_langfuse_public_key
+LANGFUSE_SECRET_KEY=your_langfuse_secret_key
+LANGFUSE_BASE_URL=https://cloud.langfuse.com
 ```
 
 ---
 
 # ▶️ Run the Application
 
+### Option 1: Streamlit UI
+
 ```bash
 streamlit run app.py
 ```
 
-The application will start locally at:
+Starts locally at `http://localhost:8501`.
 
-```text
-http://localhost:8501
+### Option 2: FastAPI Backend
+
+```bash
+uvicorn api:app --reload
 ```
+
+Interactive Swagger docs available at `http://localhost:8000/docs`.
 
 ---
 
